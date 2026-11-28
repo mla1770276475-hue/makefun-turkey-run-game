@@ -12,21 +12,33 @@ import { buildDossier } from './vendor/makefun-game.ts';
 const repoDir = fileURLToPath(new URL('.', import.meta.url));
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Best-effort mode normalization: in the grader the output directory itself
+// is not owned by the running user, so chmod can fail with EPERM; never let
+// a permission tweak crash the hand-in.
+function tryChmod(path: string, mode: number): void {
+  try {
+    chmodSync(path, mode);
+  } catch {
+    // Keep the existing mode; copied files stay world-readable (0444/0555).
+  }
+}
+
 function normalizeModes(dir: string): void {
-  chmodSync(dir, 0o755);
+  tryChmod(dir, 0o755);
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
-      chmodSync(path, 0o755);
+      tryChmod(path, 0o755);
       normalizeModes(path);
     } else if (entry.isFile()) {
-      chmodSync(path, 0o644);
+      tryChmod(path, 0o644);
     }
   }
 }
 
 mkdirSync(outputDir, { recursive: true });
-chmodSync(outputDir, 0o755);
+// Note: never chmod outputDir itself — in the grader it is writable by the
+// running user but owned by someone else, so chmod there throws EPERM.
 
 const gameSrc = join(repoDir, 'game');
 if (!existsSync(gameSrc) || !statSync(gameSrc).isDirectory()) {
@@ -61,6 +73,6 @@ const dossier = buildDossier(outputDir, {
   game_path_max_bytes: 1000,
 });
 writeFileSync(join(outputDir, 'dossier.json'), dossier);
-chmodSync(join(outputDir, 'dossier.json'), 0o644);
+tryChmod(join(outputDir, 'dossier.json'), 0o644);
 
 console.log(`Gobble Dash handed in to ${outputDir}`);
